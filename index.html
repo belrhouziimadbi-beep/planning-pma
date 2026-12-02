@@ -308,10 +308,30 @@ async function seConnecter(ev) {
   }
 }
 
+async function verifierAcces() {
+  /* Compte retiré du site (agent archivé, compte supprimé, mot de passe réinitialisé) : la page déjà ouverte se ferme.
+     Sans réseau, lireJSON échoue avant : personne n'est déconnecté pour ça. */
+  const acces = await lireJSON("acces.json");
+  if (!acces.comptes[await empreinte(d64(acces.sel), etat.cles.c.trim().toLowerCase())]) {
+    sortir();
+    throw new Error("acces retire");
+  }
+}
+
 async function charger() {
+  await verifierAcces();
   const [donnees, msg] = await Promise.all([lireJSON("donnees.json"), lireJSON("m/" + etat.cles.m + ".json").catch(() => null)]);
   etat.donnees = await dechiffrer(await cleAES(d64(etat.cles.k)), donnees);
-  etat.messages = msg ? (await dechiffrer(await cleAES(d64(etat.cles.u)), msg)).messages : [];
+  const perso = msg ? await dechiffrer(await cleAES(d64(etat.cles.u)), msg) : {};
+  etat.messages = perso.messages || [];
+  etat.mesAbsences = perso.absences || {};            /* ses propres absences, avec leur motif */
+  Object.assign(etat.donnees.couleurs, perso.couleurs || {});
+}
+
+function maCase(M, i, v) {
+  /* Sur sa propre ligne : le motif de ses absences au lieu de « ABS » */
+  const iso = M.cle + "-" + String(M.jours[i].j).padStart(2, "0");
+  return (etat.mesAbsences || {})[iso] || v;
 }
 
 async function ouvrir(cles) {
@@ -428,7 +448,8 @@ function dessinerPlanning() {
   const D = etat.donnees, M = D.mois.find((m) => m.cle === etat.mois) || D.mois[1];
   const moi = etat.cles.a;
   const vues = [["techs", "Techniciens"], ["bio", "Biologistes"]];
-  const maLigne = M.brouillon || !moi ? null : M.techs.find((r) => r.nom === moi) ||
+  const ligneTech = M.brouillon || !moi ? null : M.techs.find((r) => r.nom === moi);
+  const maLigne = M.brouillon || !moi ? null : (ligneTech ? { c: ligneTech.c.map((v, i) => maCase(M, i, v)) } : null) ||
     (M.bio.some((r) => r.c.includes(moi)) ? { c: M.jours.map((_j, i) => M.bio.filter((r) => r.c[i] === moi).map((r) => r.t).join(" + ")) } : null);
   if (maLigne) vues.push(["moi", "Mon planning"]);
   if (!etat.vueChoisie && maLigne && window.matchMedia("(max-width: 640px)").matches) etat.vue = "moi";
@@ -470,6 +491,7 @@ function dessinerPlanning() {
     html += `<tr class="${r.nom === moi ? "moi" : ""}${sep ? " separation" : ""}"><th class="nom">${echap(r.nom)}</th>`;
     html += r.c.map((v, i) => {
       const j = M.jours[i];
+      if (r.nom === moi && etat.vue === "techs") v = maCase(M, i, v);
       return `<td class="${j.off ? "off" : ""}${j.j === auj ? " auj" : ""}">${v ? caseHTML(v, "case") : ""}</td>`;
     }).join("") + "</tr>";
   }
